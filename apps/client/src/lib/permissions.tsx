@@ -51,7 +51,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onUnauthorized = () => {
       setUser(null);
-      window.location.assign('/sign-in');
+      window.location.assign('/');
     };
     window.addEventListener(AUTH_UNAUTHORIZED_EVENT, onUnauthorized);
     return () => {

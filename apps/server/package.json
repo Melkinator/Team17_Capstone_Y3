@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "start": "tsx --env-file-if-exists=../../.env src/main.ts",
-    "start:dev": "tsx --env-file-if-exists=../../.env watch src/main.ts",
+    "start:dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start:prod": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" --fix",
