@@ -29,6 +29,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.3.0",
     "lucide-react": "^1.46.0",
+    "ogg-opus-decoder": "^1.7.5",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "redaxios": "^0.5.1",
