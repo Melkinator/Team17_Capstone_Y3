@@ -55,33 +55,15 @@ npm run dev
 
 ## Khmer AI voice analysis
 
-The standalone analyzer in `scripts/analyze_audio.py` accepts audio formats
-supported by `soundfile`, converts them to 16 kHz mono, trims quiet leading and
-trailing audio, and reports the three feature votes from the Khmer AI voice
-detection guide. Install its Python dependencies and run it from the repository
-root:
+The website analyzes audio locally in the browser. It stores up to 50 reports
+in local storage and does not save the original recordings. For OGG/Opus it
+can fall back to a WebAssembly decoder.
 
-The website's Analyze Audio button performs the same feature-vote analysis in
-the browser; it does not upload the selected audio. It uses a local WebAssembly
-decoder fallback for OGG/Opus files when the browser's native decoder cannot
-read them. Completed reports are saved in this browser's local storage (up to
-50 entries); original audio files are never saved.
-
-```bash
-python3 -m pip install -r scripts/requirements-audio.txt
-python3 scripts/analyze_audio.py path/to/audio.wav
-```
-
-Use `--json` for machine-readable output or `--prepared-wav path/to/prepared.wav`
-to save the processed audio. The standalone and browser implementations use the
-provided extraction notebooks' settings: 16 kHz mono audio, quiet-edge trimming,
-peak normalization to 0.9, 40-filter torchaudio-style LFCC extraction with 20
-coefficients, and 20-coefficient librosa-style MFCC extraction. The thresholds
-are 74.07 for LFCC 1, 53.74 for LFCC 2, and 17.09 for MFCC 6. The website
-labels its output unvalidated:
-do not use it as a dependable AI/Human classification until that calibration
-has been done. The reported AI feature-vote percentage is a vote share, not an
-AI probability.
+The [scripts guide](scripts/README.md) explains how to run the standalone
+Python analyzer, export JSON or prepared audio, and test the script. Its
+feature calculations differ from the website's, so votes can differ on the
+same recording. The percentage shows how many features voted AI. It does
+not measure the probability that a recording was AI-generated.
 
 Per-app scripts (database, e2e) live in `apps/server/package.json` and
 `apps/client/package.json`; target them with `npm run <script> -w @repo/server`.

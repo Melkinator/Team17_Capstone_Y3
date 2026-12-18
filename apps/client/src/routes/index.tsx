@@ -55,12 +55,27 @@ function ResultTemplate({
   onAnalyzeAnother: () => void
   storageWarning?: string
 }) {
+  function openPage(navigate: () => void) {
+    navigate()
+    requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>('#main-panel h1')
+      if (heading) {
+        heading.tabIndex = -1
+        heading.focus({ preventScroll: true })
+      }
+      window.scrollTo({
+        top: 0,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    })
+  }
+
   return (
     <section className="tab-page container result-page">
       <div className="result-title-row">
         <div>
-          <span className="eyebrow">Unvalidated prototype analysis</span>
-          <h1>Feature measurements</h1>
+          <span className="eyebrow">Voice analysis</span>
+          <h1>Analysis results</h1>
         </div>
         <button className="download-report-button" onClick={() => window.print()}>
           <Download size={15} /> Download PDF Report
@@ -89,16 +104,19 @@ function ResultTemplate({
       </div>
 
       <section className="result-verdict-card" aria-labelledby="analysis-verdict-title">
-        <span className="result-kicker">Not a reliable AI/Human verdict</span>
-        <h2 id="analysis-verdict-title">Thresholds are unvalidated</h2>
+        <span className="result-kicker">Estimated result</span>
+        <h2 id="analysis-verdict-title">{report.result}</h2>
         <p className="result-provisional-output">
-          Provisional rule output: <strong>{report.result}</strong>
+          This estimate is based on three audio features. It can’t confirm how the recording was made.
         </p>
         <div className="result-divider" />
-        <h3>AI feature-vote percentage</h3>
+        <h3>Share of features that voted AI</h3>
         <p className="result-vote-share">
           {report.aiFeatureVotePercentage.toFixed(1)}%
           <span>({report.aiVotes} of {report.totalVotes} features voted AI)</span>
+        </p>
+        <p className="result-provisional-output">
+          Even 100% means only that all three features voted AI. It doesn’t mean the detector is certain.
         </p>
       </section>
 
@@ -125,28 +143,22 @@ function ResultTemplate({
           ))}
         </div>
         <p className="result-explanation">
-          The current rules put {report.aiVotes} out of {report.totalVotes}
-          {' '}features on the AI side of their thresholds and would output
-          {' '}{report.result}. These thresholds have not been validated against
-          the browser&apos;s feature extraction settings, so this output may be
-          systematically wrong.
+          Two or more AI votes give a “Likely AI-generated” result. Zero or one gives a “Human-like” result.
         </p>
       </section>
 
       <div className="result-disclaimer">
         <Info size={16} />
         <p>
-          <strong>Do not use this output to decide whether audio is AI-generated.</strong>
-          {' '}The guide&apos;s thresholds came from 100 recordings, but its
-          original feature extraction settings and calibration data are
-          unavailable. The AI feature-vote percentage is a vote share, not a
-          probability. Audio is analyzed locally in this browser.
+          <strong>The detector’s accuracy in this browser hasn’t been validated.</strong>
+          {' '}Use other evidence before drawing conclusions about a recording.
+          Audio is analyzed locally in this browser.
         </p>
       </div>
 
       <div className="result-actions">
-        <button className="result-history-button" onClick={onViewHistory}>{onViewHistoryLabel}</button>
-        <button className="result-another-button" onClick={onAnalyzeAnother}>
+        <button className="result-history-button" onClick={() => openPage(onViewHistory)}>{onViewHistoryLabel}</button>
+        <button className="result-another-button" onClick={() => openPage(onAnalyzeAnother)}>
           <Upload size={15} /> Analyze Another Clip
         </button>
       </div>

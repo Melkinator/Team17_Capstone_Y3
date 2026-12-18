@@ -44,12 +44,26 @@ describe('analyzeAudioSamples', () => {
     )
   })
 
+  it('matches the Python detector on a 16 kHz two-tone signal', () => {
+    const samples = Float32Array.from(
+      { length: 32000 },
+      (_, i) =>
+        0.2 * Math.sin(i * 0.14) +
+        (i % 4000 < 1900 ? 0.1 * Math.sin(i * 0.36) : 0),
+    )
+    const report = analyzeAudioSamples(samples)
+    const expected = [60.690962, 69.075463, 5.955079]
+    report.features.forEach(({ value }, i) =>
+      expect(value).toBeCloseTo(expected[i]!, 3),
+    )
+    expect(report.aiVotes).toBe(0)
+  })
+
   it('extracts finite feature values from prepared PCM samples', () => {
     const sampleRate = 16_000
     const samples = Float32Array.from(
       { length: sampleRate },
-      (_, index) =>
-        0.25 * Math.sin((2 * Math.PI * 440 * index) / sampleRate),
+      (_, index) => 0.25 * Math.sin((2 * Math.PI * 440 * index) / sampleRate),
     )
 
     const report = analyzeAudioSamples(samples)

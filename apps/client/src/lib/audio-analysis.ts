@@ -1,16 +1,8 @@
 const SAMPLE_RATE = 16_000
-const FRAME_LENGTH = 400
-const FRAME_HOP = 160
-const FFT_SIZE = 512
-const FILTER_COUNT = 40
-const CEPSTRAL_COUNT = 20
-const EPSILON = 1e-10
-const SILENCE_TRIM_DB = 30
-
 const RULES = [
   {
     name: 'lfcc1_std',
-    threshold: 74.07,
+    threshold: 74.06718444824219,
     operator: '>=' as const,
     direction: 'high' as const,
     coefficient: 1,
@@ -20,7 +12,7 @@ const RULES = [
   },
   {
     name: 'lfcc2_mean',
-    threshold: 53.74,
+    threshold: 53.74476623535156,
     operator: '<=' as const,
     direction: 'low' as const,
     coefficient: 2,
@@ -30,7 +22,7 @@ const RULES = [
   },
   {
     name: 'mfcc6_std',
-    threshold: 17.09,
+    threshold: 17.088768005371094,
     operator: '>=' as const,
     direction: 'high' as const,
     coefficient: 6,
@@ -59,106 +51,49 @@ export type AudioAnalysisReport = {
 
 type AudioFeatureValues = Record<AudioFeatureVote['name'], number>
 
-function frameCountFor(length: number): number {
-  return Math.max(1, 1 + Math.ceil((length - FRAME_LENGTH) / FRAME_HOP))
-}
-
-function frameStart(frameIndex: number): number {
-  return frameIndex * FRAME_HOP
-}
-
-function trimSilence(samples: Float32Array): Float32Array {
-  if (samples.length === 0) {
-    throw new Error('The audio file is empty.')
-  }
-
-  const frameCount = frameCountFor(samples.length)
-  let peakRms = 0
-  const frameRms = new Float64Array(frameCount)
-
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    const start = frameStart(frame)
-    let energy = 0
-    for (let index = 0; index < FRAME_LENGTH; index += 1) {
-      const sample = samples[start + index] ?? 0
-      energy += sample * sample
-    }
-    const rms = Math.sqrt(energy / FRAME_LENGTH)
-    frameRms[frame] = rms
-    peakRms = Math.max(peakRms, rms)
-  }
-
-  if (peakRms === 0) {
-    throw new Error('No non-silent audio was found in the file.')
-  }
-
-  const threshold = peakRms * 10 ** (-SILENCE_TRIM_DB / 20)
-  let firstActive = 0
-  while (firstActive < frameCount && frameRms[firstActive]! < threshold) {
-    firstActive += 1
-  }
-  let lastActive = frameCount - 1
-  while (lastActive >= firstActive && frameRms[lastActive]! < threshold) {
-    lastActive -= 1
-  }
-
-  const start = frameStart(firstActive)
-  const end = Math.min(frameStart(lastActive) + FRAME_LENGTH, samples.length)
-  const trimmed = samples.slice(start, end)
+// librosa.effects.trim uses centered RMS frames and a 30 dB cutoff.
+function trimSilence(samples: Float32Array) {
+  const energies: number[] = []
   let peak = 0
-  for (const sample of trimmed) peak = Math.max(peak, Math.abs(sample))
-  if (peak === 0) throw new Error('No non-silent audio was found in the file.')
-  return Float32Array.from(trimmed, (sample) => (sample / (peak + 1e-9)) * 0.9)
+  for (let center = 0; center <= samples.length; center += 512) {
+    let energy = 0
+    for (
+      let i = Math.max(0, center - 1024);
+      i < Math.min(samples.length, center + 1024);
+      i++
+    ) {
+      energy += samples[i]! ** 2
+    }
+    energies.push(energy)
+    peak = Math.max(peak, energy)
+  }
+  if (!peak) throw new Error('No non-silent audio detected.')
+  const active = (energy: number) => energy > peak / 1000
+  let last = energies.length - 1
+  while (!active(energies[last]!)) last--
+  const trimmed = samples.subarray(
+    energies.findIndex(active) * 512,
+    (last + 1) * 512,
+  )
+  if (trimmed.length < SAMPLE_RATE)
+    throw new Error('At least one second of audio is required after trimming.')
+  return trimmed
 }
-
-function hzToMel(frequency: number): number {
-  return 2595 * Math.log10(1 + frequency / 700)
-}
-
-function melToHz(mel: number): number {
-  return 700 * (10 ** (mel / 2595) - 1)
-}
-
-function createFilterbank(kind: 'linear' | 'mel'): Float64Array[] {
-  const maxFrequency = SAMPLE_RATE / 2
-  const low = kind === 'mel' ? hzToMel(0) : 0
-  const high = kind === 'mel' ? hzToMel(maxFrequency) : maxFrequency
-  const points = Array.from({ length: FILTER_COUNT + 2 }, (_, index) => {
-    const scale = low + ((high - low) * index) / (FILTER_COUNT + 1)
-    return kind === 'mel' ? melToHz(scale) : scale
-  })
-
-  return Array.from({ length: FILTER_COUNT }, (_, filterIndex) => {
-    const left = points[filterIndex]!
-    const center = points[filterIndex + 1]!
-    const right = points[filterIndex + 2]!
-    return Float64Array.from({ length: FFT_SIZE / 2 + 1 }, (_, bin) => {
-      const frequency = (bin * SAMPLE_RATE) / FFT_SIZE
-      const rising = (frequency - left) / Math.max(center - left, EPSILON)
-      const falling = (right - frequency) / Math.max(right - center, EPSILON)
-      return Math.max(0, Math.min(rising, falling))
-    })
-  })
-}
-
-const LINEAR_FILTERBANK = createFilterbank('linear')
-const MEL_FILTERBANK = createFilterbank('mel')
 
 function powerSpectrum(
   samples: Float32Array,
-  start: number,
-): Float64Array {
-  const real = new Float64Array(FFT_SIZE)
-  const imaginary = new Float64Array(FFT_SIZE)
-
-  for (let index = 0; index < FRAME_LENGTH; index += 1) {
-    const sample = samples[start + index] ?? 0
-    const window = 0.54 - 0.46 * Math.cos((2 * Math.PI * index) / (FRAME_LENGTH - 1))
-    real[index] = sample * window
+  center: number,
+  window: Float64Array,
+  fftSize: number,
+) {
+  const real = new Float64Array(fftSize)
+  const imaginary = new Float64Array(fftSize)
+  for (let i = 0; i < window.length; i++) {
+    real[i] = (samples[center + i - window.length / 2] ?? 0) * window[i]!
   }
 
-  for (let index = 1, reversed = 0; index < FFT_SIZE; index += 1) {
-    let bit = FFT_SIZE >> 1
+  for (let index = 1, reversed = 0; index < fftSize; index += 1) {
+    let bit = fftSize >> 1
     while ((reversed & bit) !== 0) {
       reversed ^= bit
       bit >>= 1
@@ -173,10 +108,10 @@ function powerSpectrum(
     }
   }
 
-  for (let size = 2; size <= FFT_SIZE; size *= 2) {
+  for (let size = 2; size <= fftSize; size *= 2) {
     const halfSize = size / 2
     const angle = (-2 * Math.PI) / size
-    for (let block = 0; block < FFT_SIZE; block += size) {
+    for (let block = 0; block < fftSize; block += size) {
       for (let offset = 0; offset < halfSize; offset += 1) {
         const twiddleReal = Math.cos(angle * offset)
         const twiddleImaginary = Math.sin(angle * offset)
@@ -195,37 +130,81 @@ function powerSpectrum(
   }
 
   return Float64Array.from(
-    { length: FFT_SIZE / 2 + 1 },
+    { length: fftSize / 2 + 1 },
     (_, bin) => real[bin]! ** 2 + imaginary[bin]! ** 2,
   )
 }
 
-function getCepstralCoefficients(
-  samples: Float32Array,
-  start: number,
-  filterbank: Float64Array[],
-): Float64Array {
-  const spectrum = powerSpectrum(samples, start)
-  const logEnergies = filterbank.map((filter) => {
-    let energy = 0
-    for (let bin = 0; bin < spectrum.length; bin += 1) {
-      energy += spectrum[bin]! * filter[bin]!
-    }
-    return Math.log(Math.max(energy, EPSILON))
-  })
+// Slaney mel scale used by librosa, linear below 1 kHz.
+function melEdge(fraction: number) {
+  const step = Math.log(6.4) / 27
+  const mel = fraction * (15 + Math.log(8) / step)
+  return mel < 15 ? (mel * 1000) / 15 : 1000 * Math.exp(step * (mel - 15))
+}
 
-  return Float64Array.from({ length: CEPSTRAL_COUNT }, (_, coefficient) => {
-    let sum = 0
-    for (let filter = 0; filter < FILTER_COUNT; filter += 1) {
-      sum +=
-        logEnergies[filter]! *
-        Math.cos((Math.PI / FILTER_COUNT) * (filter + 0.5) * coefficient)
-    }
-    const normalization =
-      coefficient === 0
-        ? Math.sqrt(1 / FILTER_COUNT)
-        : Math.sqrt(2 / FILTER_COUNT)
-    return sum * normalization
+function cepstra(
+  samples: Float32Array,
+  kind: 'linear' | 'mel',
+  orders: number[],
+) {
+  const mel = kind === 'mel'
+  const size = mel ? 2048 : 512
+  const width = mel ? 2048 : 400
+  const hop = mel ? 512 : 160
+  const count = mel ? 128 : 40
+  const window = Float64Array.from(
+    { length: width },
+    (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / width),
+  )
+  const edges = Array.from({ length: count + 2 }, (_, i) =>
+    mel ? melEdge(i / (count + 1)) : (8000 * i) / (count + 1),
+  )
+  const filters = Array.from({ length: count }, (_, i) => {
+    const l = edges[i]!,
+      c = edges[i + 1]!,
+      r = edges[i + 2]!
+    const start = Math.ceil((l * size) / SAMPLE_RATE)
+    const weights = Float64Array.from(
+      { length: Math.ceil((r * size) / SAMPLE_RATE) - start },
+      (_, j) => {
+        const hz = ((start + j) * SAMPLE_RATE) / size
+        return (
+          Math.min((hz - l) / (c - l), (r - hz) / (r - c)) *
+          (mel ? 2 / (r - l) : 1)
+        )
+      },
+    )
+    return { start, weights }
+  })
+  // power_to_db clips relative to the peak across the entire spectrogram.
+  let peak = -Infinity
+  const frames: Float64Array[] = []
+  for (let center = 0; center <= samples.length; center += hop) {
+    const spectrum = powerSpectrum(samples, center, window, size)
+    frames.push(
+      Float64Array.from(filters, ({ start, weights }) => {
+        let energy = 0
+        for (let j = 0; j < weights.length; j++)
+          energy += weights[j]! * spectrum[start + j]!
+        const db = 10 * Math.log10(Math.max(energy, 1e-10))
+        peak = Math.max(peak, db)
+        return db
+      }),
+    )
+  }
+  return orders.map((order) => {
+    const basis = Float64Array.from(
+      { length: count },
+      (_, i) =>
+        Math.sqrt((order === 0 ? 1 : 2) / count) *
+        Math.cos((Math.PI * (i + 0.5) * order) / count),
+    )
+    return frames.map((frame) =>
+      frame.reduce(
+        (sum, db, i) => sum + Math.max(db, peak - 80) * basis[i]!,
+        0,
+      ),
+    )
   })
 }
 
@@ -241,25 +220,15 @@ function standardDeviation(values: number[]): number {
   )
 }
 
-export function extractAudioFeatures(samples: Float32Array): AudioFeatureValues {
-  const frameCount = frameCountFor(samples.length)
-  const lfcc1Values = new Array<number>(frameCount)
-  const lfcc2Values = new Array<number>(frameCount)
-  const mfcc6Values = new Array<number>(frameCount)
-
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    const start = frameStart(frame)
-    const linear = getCepstralCoefficients(samples, start, LINEAR_FILTERBANK)
-    const mel = getCepstralCoefficients(samples, start, MEL_FILTERBANK)
-    lfcc1Values[frame] = linear[0]!
-    lfcc2Values[frame] = linear[1]!
-    mfcc6Values[frame] = mel[5]!
-  }
-
+export function extractAudioFeatures(
+  samples: Float32Array,
+): AudioFeatureValues {
+  const linear = cepstra(samples, 'linear', [0, 1])
+  const mel = cepstra(samples, 'mel', [5])
   return {
-    lfcc1_std: standardDeviation(lfcc1Values),
-    lfcc2_mean: mean(lfcc2Values),
-    mfcc6_std: standardDeviation(mfcc6Values),
+    lfcc1_std: standardDeviation(linear[0]!),
+    lfcc2_mean: mean(linear[1]!),
+    mfcc6_std: standardDeviation(mel[0]!),
   }
 }
 
@@ -293,7 +262,9 @@ export function classifyAudioFeatures(
   }
 }
 
-export function analyzeAudioSamples(samples: Float32Array): AudioAnalysisReport {
+export function analyzeAudioSamples(
+  samples: Float32Array,
+): AudioAnalysisReport {
   const prepared = trimSilence(samples)
   return classifyAudioFeatures(extractAudioFeatures(prepared))
 }
@@ -314,7 +285,9 @@ export async function decodeOggOpusFile(
     await decoder.ready
     const decoded = await decoder.decodeFile(new Uint8Array(audioData))
     if (decoded.errors.length > 0) {
-      throw new Error(decoded.errors[0]?.message ?? 'The OGG audio is corrupted.')
+      throw new Error(
+        decoded.errors[0]?.message ?? 'The OGG audio is corrupted.',
+      )
     }
     if (decoded.samplesDecoded === 0 || decoded.channelData.length === 0) {
       throw new Error('The OGG file contains no decodable audio.')
@@ -341,8 +314,10 @@ async function decodeOggOpus(
   return audioBuffer
 }
 
-export async function analyzeAudioFile(file: File): Promise<AudioAnalysisReport> {
-  const context = new AudioContext()
+export async function analyzeAudioFile(
+  file: File,
+): Promise<AudioAnalysisReport> {
+  const context = new AudioContext({ sampleRate: SAMPLE_RATE })
   let decoded: AudioBuffer
   try {
     try {
