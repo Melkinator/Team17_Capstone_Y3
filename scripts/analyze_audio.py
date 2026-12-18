@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import librosa
 import numpy as np
 import soundfile as sf
 from scipy.fft import dct
@@ -27,7 +28,7 @@ FEATURE_RULES = (
     {
         "name": "lfcc1_std",
         "auc": 0.9684,
-        "threshold": 74.0672,
+        "threshold": 74.07,
         "operator": ">=",
         "direction": "high",
         "coefficient": 1,
@@ -37,7 +38,7 @@ FEATURE_RULES = (
     {
         "name": "lfcc2_mean",
         "auc": 0.9508,
-        "threshold": 53.7448,
+        "threshold": 53.74,
         "operator": "<=",
         "direction": "low",
         "coefficient": 2,
@@ -47,7 +48,7 @@ FEATURE_RULES = (
     {
         "name": "mfcc6_std",
         "auc": 0.9356,
-        "threshold": 17.0888,
+        "threshold": 17.09,
         "operator": ">=",
         "direction": "high",
         "coefficient": 6,
@@ -69,7 +70,7 @@ def _frame_audio(audio: np.ndarray) -> np.ndarray:
 
 
 def prepare_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Convert to 16 kHz mono and trim quiet leading/trailing frames."""
+    """Convert to 16 kHz mono, trim quiet edges, and normalize like the notebook."""
     if sample_rate <= 0:
         raise ValueError("The audio sample rate must be greater than zero.")
     if audio.size == 0:
@@ -101,57 +102,31 @@ def prepare_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     )
     start = int(active_frames[0] * FRAME_HOP)
     end = min(int(active_frames[-1] * FRAME_HOP + FRAME_LENGTH), audio.size)
-    return audio[start:end]
-
-
-def _hz_to_mel(frequency: np.ndarray) -> np.ndarray:
-    return 2595.0 * np.log10(1.0 + frequency / 700.0)
-
-
-def _mel_to_hz(mel: np.ndarray) -> np.ndarray:
-    return 700.0 * (10 ** (mel / 2595.0) - 1.0)
-
-
-def _filterbank(kind: str) -> np.ndarray:
-    max_frequency = TARGET_SAMPLE_RATE / 2
-    if kind == "mel":
-        mel_points = np.linspace(
-            _hz_to_mel(np.array([0.0]))[0],
-            _hz_to_mel(np.array([max_frequency]))[0],
-            FILTER_COUNT + 2,
-        )
-        points = _mel_to_hz(mel_points)
-    else:
-        points = np.linspace(0.0, max_frequency, FILTER_COUNT + 2)
-
-    frequencies = np.fft.rfftfreq(FFT_SIZE, d=1 / TARGET_SAMPLE_RATE)
-    filters = np.zeros((FILTER_COUNT, frequencies.size))
-    for index in range(FILTER_COUNT):
-        left, center, right = points[index : index + 3]
-        rising = (frequencies - left) / max(center - left, EPSILON)
-        falling = (right - frequencies) / max(right - center, EPSILON)
-        filters[index] = np.maximum(0.0, np.minimum(rising, falling))
-    return filters
-
-
-def _cepstra(audio: np.ndarray, filterbank_kind: str) -> np.ndarray:
-    frames = _frame_audio(audio)
-    windowed_frames = frames * np.hamming(FRAME_LENGTH)
-    spectrum = np.fft.rfft(windowed_frames, n=FFT_SIZE, axis=1)
-    power_spectrum = np.abs(spectrum) ** 2
-    filter_energies = power_spectrum @ _filterbank(filterbank_kind).T
-    log_energies = np.log(np.maximum(filter_energies, EPSILON))
-    return dct(log_energies, type=2, axis=1, norm="ortho")[:, 1:14]
+    trimmed = audio[start:end]
+    peak = float(np.max(np.abs(trimmed)))
+    return trimmed / (peak + 1e-9) * 0.9
 
 
 def extract_features(audio: np.ndarray) -> dict[str, float]:
-    """Extract the three guide features using documented conventional settings."""
-    linear_cepstra = _cepstra(audio, "linear")
-    mel_cepstra = _cepstra(audio, "mel")
+    """Extract the three features using the attached notebook pipeline."""
+    frames = _frame_audio(audio)
+    windowed_frames = frames * np.hamming(FRAME_LENGTH)
+    power_spectrum = np.abs(np.fft.rfft(windowed_frames, n=FFT_SIZE, axis=1)) ** 2
+    frequencies = np.fft.rfftfreq(FFT_SIZE, d=1 / TARGET_SAMPLE_RATE)
+    points = np.linspace(0.0, TARGET_SAMPLE_RATE / 2, 42)
+    filters = np.zeros((40, frequencies.size))
+    for index in range(40):
+        left, center, right = points[index:index + 3]
+        rising = (frequencies - left) / max(center - left, EPSILON)
+        falling = (right - frequencies) / max(right - center, EPSILON)
+        filters[index] = np.maximum(0.0, np.minimum(rising, falling))
+    log_energies = np.log(np.maximum(power_spectrum @ filters.T, EPSILON))
+    lfcc = dct(log_energies, type=2, axis=1, norm="ortho")[:, :20]
+    mfcc = librosa.feature.mfcc(y=audio, sr=TARGET_SAMPLE_RATE, n_mfcc=20)
     return {
-        "lfcc1_std": float(np.std(linear_cepstra[:, 0])),
-        "lfcc2_mean": float(np.mean(linear_cepstra[:, 1])),
-        "mfcc6_std": float(np.std(mel_cepstra[:, 5])),
+        "lfcc1_std": float(np.std(lfcc[0])),
+        "lfcc2_mean": float(np.mean(lfcc[1])),
+        "mfcc6_std": float(np.std(mfcc[5])),
     }
 
 

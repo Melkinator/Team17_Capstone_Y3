@@ -14,9 +14,9 @@ class AnalyzeAudioTests(unittest.TestCase):
     def test_threshold_equality_votes_ai_and_requires_two_ai_votes(self):
         report = classify_features(
             {
-                "lfcc1_std": 74.0672,
-                "lfcc2_mean": 53.7448,
-                "mfcc6_std": 17.0887,
+                "lfcc1_std": 74.07,
+                "lfcc2_mean": 53.74,
+                "mfcc6_std": 17.08,
             }
         )
 

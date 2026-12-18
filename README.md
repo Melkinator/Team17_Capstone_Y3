@@ -73,12 +73,12 @@ python3 scripts/analyze_audio.py path/to/audio.wav
 ```
 
 Use `--json` for machine-readable output or `--prepared-wav path/to/prepared.wav`
-to save the processed audio. Feature extraction uses 25 ms Hamming-windowed
-frames with a 10 ms hop, 26 linear or mel filters, natural-log filterbank power
-energies (floored at `1e-10`), and orthonormal DCT-II cepstral coefficients
-(excluding coefficient 0). The guide does not specify these extraction
-settings, so its ROC thresholds must be validated against the original feature
-pipeline and a separate test set. The website labels its output unvalidated:
+to save the processed audio. The standalone and browser implementations use the
+provided extraction notebooks' settings: 16 kHz mono audio, quiet-edge trimming,
+peak normalization to 0.9, 40-filter torchaudio-style LFCC extraction with 20
+coefficients, and 20-coefficient librosa-style MFCC extraction. The thresholds
+are 74.07 for LFCC 1, 53.74 for LFCC 2, and 17.09 for MFCC 6. The website
+labels its output unvalidated:
 do not use it as a dependable AI/Human classification until that calibration
 has been done. The reported AI feature-vote percentage is a vote share, not an
 AI probability.

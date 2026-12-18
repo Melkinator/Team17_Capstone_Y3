@@ -2,14 +2,15 @@ const SAMPLE_RATE = 16_000
 const FRAME_LENGTH = 400
 const FRAME_HOP = 160
 const FFT_SIZE = 512
-const FILTER_COUNT = 26
+const FILTER_COUNT = 40
+const CEPSTRAL_COUNT = 20
 const EPSILON = 1e-10
 const SILENCE_TRIM_DB = 30
 
 const RULES = [
   {
     name: 'lfcc1_std',
-    threshold: 74.0672,
+    threshold: 74.07,
     operator: '>=' as const,
     direction: 'high' as const,
     coefficient: 1,
@@ -19,7 +20,7 @@ const RULES = [
   },
   {
     name: 'lfcc2_mean',
-    threshold: 53.7448,
+    threshold: 53.74,
     operator: '<=' as const,
     direction: 'low' as const,
     coefficient: 2,
@@ -29,7 +30,7 @@ const RULES = [
   },
   {
     name: 'mfcc6_std',
-    threshold: 17.0888,
+    threshold: 17.09,
     operator: '>=' as const,
     direction: 'high' as const,
     coefficient: 6,
@@ -103,7 +104,11 @@ function trimSilence(samples: Float32Array): Float32Array {
 
   const start = frameStart(firstActive)
   const end = Math.min(frameStart(lastActive) + FRAME_LENGTH, samples.length)
-  return samples.slice(start, end)
+  const trimmed = samples.slice(start, end)
+  let peak = 0
+  for (const sample of trimmed) peak = Math.max(peak, Math.abs(sample))
+  if (peak === 0) throw new Error('No non-silent audio was found in the file.')
+  return Float32Array.from(trimmed, (sample) => (sample / (peak + 1e-9)) * 0.9)
 }
 
 function hzToMel(frequency: number): number {
@@ -209,7 +214,7 @@ function getCepstralCoefficients(
     return Math.log(Math.max(energy, EPSILON))
   })
 
-  return Float64Array.from({ length: 7 }, (_, coefficient) => {
+  return Float64Array.from({ length: CEPSTRAL_COUNT }, (_, coefficient) => {
     let sum = 0
     for (let filter = 0; filter < FILTER_COUNT; filter += 1) {
       sum +=
@@ -246,9 +251,9 @@ export function extractAudioFeatures(samples: Float32Array): AudioFeatureValues 
     const start = frameStart(frame)
     const linear = getCepstralCoefficients(samples, start, LINEAR_FILTERBANK)
     const mel = getCepstralCoefficients(samples, start, MEL_FILTERBANK)
-    lfcc1Values[frame] = linear[1]!
-    lfcc2Values[frame] = linear[2]!
-    mfcc6Values[frame] = mel[6]!
+    lfcc1Values[frame] = linear[0]!
+    lfcc2Values[frame] = linear[1]!
+    mfcc6Values[frame] = mel[5]!
   }
 
   return {
