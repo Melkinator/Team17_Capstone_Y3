@@ -1,0 +1,14 @@
+{
+  "name": "Human vs AI speech detector - 3-feature vote",
+  "version": "1.0",
+  "frozen_on": "2026-12-14",
+  "trained_on": "features.csv, all 100 clips (50 human: devit, limhak, meng, tong; 50 AI: Gemini voices V1-V5)",
+  "training_data_sha256": "6ae89111851e54f189533331f62af34cfc94f0877a30af17f410d4fd6d679470",
+  "method": "One Youden-J threshold rule per feature; a clip is AI if MORE than half of the rules say AI (at least 2 of 3).",
+  "rules": [
+    {"feature": "lfcc1_std",  "ai_if": ">=", "threshold": 74.06718444824219, "auc": 0.9684},
+    {"feature": "lfcc2_mean", "ai_if": "<=", "threshold": 53.74476623535156, "auc": 0.9508},
+    {"feature": "mfcc6_std",  "ai_if": ">=", "threshold": 17.088768005371094, "auc": 0.9356}
+  ],
+  "min_ai_votes": 2
+}

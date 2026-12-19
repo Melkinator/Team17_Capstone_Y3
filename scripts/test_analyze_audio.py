@@ -1,21 +1,31 @@
+import io
+import json
+import tempfile
+from contextlib import redirect_stdout, redirect_stderr
+from pathlib import Path
 import unittest
 
 import numpy as np
+import soundfile as sf
 
-from analyze_audio import (
-    TARGET_SAMPLE_RATE,
-    classify_features,
-    extract_features,
-    prepare_audio,
-)
+from analyze_audio import classify_features, main
+from final_model import detect
 
 
 class AnalyzeAudioTests(unittest.TestCase):
+    def test_two_tone_matches_offline_extraction(self):
+        i = np.arange(32000)
+        samples = 0.2 * np.sin(i * 0.14) + np.where(i % 4000 < 1900, 0.1 * np.sin(i * 0.36), 0)
+        values = detect.extract_prepared(samples.astype(np.float32))
+        self.assertAlmostEqual(values["lfcc1_std"], 60.690962, places=3)
+        self.assertAlmostEqual(values["lfcc2_mean"], 69.075463, places=3)
+        self.assertAlmostEqual(values["mfcc6_std"], 5.955079, places=3)
+
     def test_threshold_equality_votes_ai_and_requires_two_ai_votes(self):
         report = classify_features(
             {
-                "lfcc1_std": 74.07,
-                "lfcc2_mean": 53.74,
+                "lfcc1_std": 74.06718444824219,
+                "lfcc2_mean": 53.74476623535156,
                 "mfcc6_std": 17.08,
             }
         )
@@ -49,19 +59,38 @@ class AnalyzeAudioTests(unittest.TestCase):
         )
         stereo = np.column_stack((np.concatenate((silence, voice, silence)),) * 2)
 
-        prepared = prepare_audio(stereo, sample_rate)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "stereo.wav"
+            output = Path(directory) / "prepared.wav"
+            sf.write(source, stereo, sample_rate)
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(main([str(source), "--json", "--prepared-wav", str(output)]), 0)
+            report = json.loads(stdout.getvalue())
+            prepared, rate = sf.read(output)
+            expected = detect.extract(source)
+            _, count, votes = detect.classify(expected, detect.load_model())
 
+        self.assertEqual(rate, 16000)
         self.assertEqual(prepared.ndim, 1)
-        self.assertLess(prepared.size, 2 * TARGET_SAMPLE_RATE)
+        self.assertLess(prepared.size, 2 * rate)
         self.assertGreater(float(np.max(np.abs(prepared))), 0.1)
+        self.assertEqual(report["ai_votes"], count)
+        self.assertEqual({f["name"]: f["value"] for f in report["features"]}, expected)
+        self.assertEqual({f["name"]: f["vote"] == "AI" for f in report["features"]}, votes)
+
+    def test_silent_input_reports_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "silent.wav"
+            sf.write(path, np.zeros(16000), 16000)
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(main([str(path)]), 2)
+            self.assertIn("No non-silent audio", stderr.getvalue())
 
     def test_feature_extraction_returns_all_finite_measurements(self):
-        sample_count = TARGET_SAMPLE_RATE
-        audio = 0.2 * np.sin(
-            2 * np.pi * 440 * np.arange(sample_count) / TARGET_SAMPLE_RATE
-        )
-
-        features = extract_features(audio)
+        audio = 0.2 * np.sin(2 * np.pi * 440 * np.arange(16000) / 16000)
+        features = detect.extract_prepared(audio)
 
         self.assertEqual(set(features), {"lfcc1_std", "lfcc2_mean", "mfcc6_std"})
         self.assertTrue(all(np.isfinite(value) for value in features.values()))

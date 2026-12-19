@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Any
 
-import librosa
 import numpy as np
 import soundfile as sf
+<<<<<<< Updated upstream
 from scipy.fft import dct
 from scipy.signal import get_window, resample_poly
 
@@ -135,41 +134,41 @@ def extract_features(audio: np.ndarray) -> dict[str, float]:
         "lfcc2_mean": float(np.mean(lfcc[:, 1])),
         "mfcc6_std": float(np.std(mfcc[5])),
     }
+=======
+
+if __package__:
+    from .final_model import detect
+else:
+    from final_model import detect
+>>>>>>> Stashed changes
 
 
 def classify_features(values: dict[str, float]) -> dict[str, Any]:
-    feature_results = []
-    for rule in FEATURE_RULES:
-        value = values[rule["name"]]
-        is_ai = value >= rule["threshold"] if rule["direction"] == "high" else (
-            value <= rule["threshold"]
-        )
-        feature_results.append(
-            {
-                "name": rule["name"],
-                "value": value,
-                "threshold": rule["threshold"],
-                "comparison": f"{rule['operator']} {rule['threshold']:.4f}",
-                "vote": "AI" if is_ai else "Human",
-                "auc": rule["auc"],
-            }
-        )
-
-    ai_votes = sum(feature["vote"] == "AI" for feature in feature_results)
+    model = detect.load_model()
+    verdict, ai_votes, votes = detect.classify(values, model)
+    features = [
+        {
+            "name": rule["feature"],
+            "value": values[rule["feature"]],
+            "threshold": rule["threshold"],
+            "comparison": f"{rule['ai_if']} {rule['threshold']:.4f}",
+            "vote": "AI" if votes[rule["feature"]] else "Human",
+            "auc": rule["auc"],
+        }
+        for rule in model["rules"]
+    ]
     return {
-        "features": feature_results,
+        "features": features,
         "ai_votes": ai_votes,
-        "total_votes": len(FEATURE_RULES),
-        "ai_feature_vote_percentage": ai_votes / len(FEATURE_RULES) * 100,
-        "result": "Likely AI-generated" if ai_votes >= 2 else "Human-like",
+        "total_votes": len(features),
+        "ai_feature_vote_percentage": ai_votes / len(features) * 100,
+        "result": {"AI (fake)": "Likely AI-generated", "Human (real)": "Human-like"}[verdict],
     }
 
 
 def analyze_file(path: Path) -> tuple[np.ndarray, dict[str, Any]]:
-    audio, sample_rate = sf.read(path, dtype="float64", always_2d=True)
-    prepared = prepare_audio(audio, sample_rate)
-    features = extract_features(prepared)
-    return prepared, classify_features(features)
+    prepared = detect.prepare_file(path)
+    return prepared, classify_features(detect.extract_prepared(prepared))
 
 
 def _format_report(report: dict[str, Any]) -> str:
@@ -204,9 +203,9 @@ def _format_report(report: dict[str, Any]) -> str:
                 "the audio is AI-generated."
             ),
             (
-                "Thresholds came from the guide's 100 recordings. Feature "
-                "extraction settings can change these values; validate the "
-                "thresholds using the original settings and a separate test set."
+                "The frozen rules were developed on 100 recordings. "
+                "The vote share does not measure "
+                "accuracy on new recordings."
             ),
         ]
     )
@@ -233,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         prepared, report = analyze_file(args.audio_file)
         if args.prepared_wav:
-            sf.write(args.prepared_wav, prepared, TARGET_SAMPLE_RATE, subtype="PCM_16")
+            sf.write(args.prepared_wav, prepared, detect.SR, subtype="PCM_16")
     except (OSError, RuntimeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2

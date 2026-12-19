@@ -8,6 +8,11 @@ you change structure, commands, or conventions.
 Run from the repository root unless noted.
 
 - Install: `npm install`
+- Audio CLI: `python -m pip install -r scripts/requirements-audio.txt`, then
+  `python scripts/analyze_audio.py recording.wav --json`.
+- Batch WAV analysis: `python scripts/final_model/detect.py recordings --csv results.csv`.
+  Both commands share the detector and frozen model in `scripts/final_model/`.
+- Python audio tests: `python -m unittest discover -s scripts`.
 - Dev (all): `npm run dev`
 - Lint: `npm run lint`
 - Typecheck: `npm run typecheck` (builds `@repo/contracts` first)

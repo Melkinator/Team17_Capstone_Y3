@@ -49,3 +49,6 @@ skills-lock.json
 
 # Docker volumes
 docker-data/
+
+# Local capstone reports
+/Capstone Reports/

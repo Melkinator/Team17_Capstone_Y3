@@ -1,15 +1,26 @@
 ﻿# Repository scripts
 
+The single-file CLI and batch command share [the offline detector](final_model/detect.py).
+It comes from the research package?s final_model directory. The extraction step
+is split so the CLI can export prepared samples without decoding twice. Both
+commands read the same full-precision model. The external research folder is
+an independent snapshot and is unnecessary at runtime.
+
+```sh
+python scripts/analyze_audio.py recording.wav --json --prepared-wav prepared.wav
+python scripts/final_model/detect.py recordings --csv results.csv
+```
+
 ### How to read the votes
 
 The script averages channels, resamples to 16 kHz, trims quiet edges with a
-30 dB cutoff, and normalizes the peak to approximately 0.9. It then compares
-three measurements with thresholds defined in `FEATURE_RULES`.
+30 dB cutoff, and preserves the amplitude scale. It then compares
+three measurements with thresholds from [the frozen model](final_model/model.json), rounded below for display.
 
 | Report field | What the current script measures | Votes AI when |
 | --- | --- | --- |
-| `lfcc1_std` | Standard deviation across 20 LFCCs in the first frame | ≥ 74.07 |
-| `lfcc2_mean` | Mean across 20 LFCCs in the second frame | ≤ 53.74 |
+| `lfcc1_std` | Standard deviation of the first LFCC across frames | ≥ 74.07 |
+| `lfcc2_mean` | Mean of the second LFCC across frames | ≤ 53.74 |
 | `mfcc6_std` | Standard deviation of the sixth MFCC across frames | ≥ 17.09 |
 
 Two or three AI votes produce **Likely AI-generated**. Zero or one produces
@@ -34,21 +45,12 @@ does not represent the sixth frequency band.
   how far values typically fall from their average. A larger standard
   deviation means more variation among the values being compared.
 
-#### `lfcc1_std` — How different are the coefficients at the start?
+#### LFCC measurements
 
-The script takes the first 25 milliseconds after trimming and calculates the
-standard deviation of its 20 LFCC values. A high score means those numbers
-are spread far apart within that single frame. A low score means they cluster
-closer together. This measurement cannot tell you how much the voice changes
-over the rest of the recording.
-
-#### `lfcc2_mean` — What is the average in the next frame?
-
-The second frame starts 10 milliseconds after the first and covers roughly
-10 to 35 milliseconds of the trimmed clip. The script adds its 20 LFCC values
-and divides by 20. Positive and negative values can cancel out, so a low
-average can occur even when individual values are large. This is the only
-rule where a lower value favors an AI vote.
+The script applies a Hann window and converts linear filter energies to
+decibels before the cosine transform. Each column represents a frame.
+The standard deviation of row 0 measures how much the first coefficient
+varies over time. The mean of row 1 summarizes the second coefficient.
 
 #### `mfcc6_std` — How much does one aspect of the sound change over time?
 
@@ -63,15 +65,9 @@ above 53.74. That gives two AI votes and a **Likely AI-generated** result.
 The same vote count applies whether the values barely cross their thresholds
 or exceed them by a wide margin.
 
-### Why the website can disagree
+### Browser comparison
 
-The [browser analyzer](../apps/client/src/lib/audio-analysis.ts) measures the
-first and second linear-frequency cepstral coefficients (LFCCs) across time.
-The Python matrix has one row per frame. Selecting `lfcc[0]` and `lfcc[1]`
-therefore selects frames, even though the field names suggest coefficients.
-Clips with only one frame cannot supply the second row.
-
-Python also uses a Hamming window and natural logarithms for LFCCs, while
-the browser uses a Hann window and decibels. Their preprocessing and threshold
-precision differ too. Avoid using this script as a reference for browser parity.
-
+The [browser analyzer](../apps/client/src/lib/audio-analysis.ts) also measures
+coefficients across frames. Audio decoding and resampling
+can affect agreement. The browser requires one second after trimming.
+Neither prototype has a validated accuracy estimate.

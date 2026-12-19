@@ -368,7 +368,7 @@ function Home() {
               <span className="history-icon"><FileAudio size={17} /></span>
               <span>
                 <strong>{entry.fileName}</strong>
-                <small>Unvalidated · {entry.report.aiVotes}/{entry.report.totalVotes} AI votes</small>
+                <small>{entry.report.result} · {entry.report.aiVotes}/{entry.report.totalVotes} AI votes</small>
               </span>
             </button>
           ))}
@@ -537,7 +537,7 @@ function Home() {
               <div className="tab-heading">
                 <span className="eyebrow">Saved in this browser</span>
                 <h1>Analysis history</h1>
-                <p>Review saved feature measurements. Audio files are not stored.</p>
+                <p>Browser accuracy hasn’t been verified. Only results are saved, not audio files.</p>
               </div>
               <button
                 className="history-new-analysis"
@@ -557,7 +557,7 @@ function Home() {
                     <div className="history-table-heading" role="row">
                       <span role="columnheader">Audio file</span>
                       <span role="columnheader">Analysis date</span>
-                      <span role="columnheader">Provisional rule output</span>
+                      <span role="columnheader">Prediction</span>
                       <span role="columnheader">AI feature votes</span>
                       <span role="columnheader" aria-label="Actions" />
                     </div>
@@ -573,8 +573,8 @@ function Home() {
                           {new Date(entry.analyzedAt).toLocaleString()}
                         </span>
                         <span role="cell">
-                          <span className="verdict-badge verdict-uncertain">
-                            Unvalidated · {entry.report.result}
+                          <span className={`verdict-badge ${entry.report.result === 'Human-like' ? 'verdict-genuine' : 'verdict-ai'}`}>
+                            {entry.report.result}
                           </span>
                         </span>
                         <strong className="history-confidence" role="cell">
