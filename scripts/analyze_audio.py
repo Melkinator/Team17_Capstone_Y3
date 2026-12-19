@@ -14,13 +14,13 @@ import librosa
 import numpy as np
 import soundfile as sf
 from scipy.fft import dct
-from scipy.signal import resample_poly
+from scipy.signal import get_window, resample_poly
 
 TARGET_SAMPLE_RATE = 16_000
 FRAME_LENGTH = 400
 FRAME_HOP = 160
 FFT_SIZE = 512
-FILTER_COUNT = 26
+FILTER_COUNT = 40
 SILENCE_TRIM_DB = 30.0
 EPSILON = 1e-10
 
@@ -70,7 +70,7 @@ def _frame_audio(audio: np.ndarray) -> np.ndarray:
 
 
 def prepare_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Convert to 16 kHz mono, trim quiet edges, and normalize like the notebook."""
+    """Convert to 16 kHz mono and trim quiet edges (top_db = 30), as in Table 10."""
     if sample_rate <= 0:
         raise ValueError("The audio sample rate must be greater than zero.")
     if audio.size == 0:
@@ -91,41 +91,48 @@ def prepare_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
             sample_rate // divisor,
         )
 
-    frames = _frame_audio(audio)
-    frame_rms = np.sqrt(np.mean(frames**2, axis=1))
-    peak_rms = float(frame_rms.max(initial=0.0))
-    if peak_rms == 0:
+    if float(np.max(np.abs(audio))) == 0:
         raise ValueError("No non-silent audio was found in the file.")
 
-    active_frames = np.flatnonzero(
-        frame_rms >= peak_rms * (10 ** (-SILENCE_TRIM_DB / 20))
-    )
-    start = int(active_frames[0] * FRAME_HOP)
-    end = min(int(active_frames[-1] * FRAME_HOP + FRAME_LENGTH), audio.size)
-    trimmed = audio[start:end]
-    peak = float(np.max(np.abs(trimmed)))
-    return trimmed / (peak + 1e-9) * 0.9
+    # Same trim as the offline pipeline (Table 10): librosa trim, top_db = 30.
+    trimmed, _ = librosa.effects.trim(audio, top_db=SILENCE_TRIM_DB)
+    return trimmed
 
 
-def extract_features(audio: np.ndarray) -> dict[str, float]:
-    """Extract the three features using the attached notebook pipeline."""
-    frames = _frame_audio(audio)
-    windowed_frames = frames * np.hamming(FRAME_LENGTH)
-    power_spectrum = np.abs(np.fft.rfft(windowed_frames, n=FFT_SIZE, axis=1)) ** 2
+def _lfcc(audio: np.ndarray) -> np.ndarray:
+    """LFCCs as (frames, coefficients), following Table 10 of the report.
+
+    40 linear triangular filters, 400-sample Hann window, 512-point FFT, hop 160,
+    centered frames (zero padded), power in dB (10*log10) clipped 80 dB below the
+    peak, orthonormal DCT-II. Column 0 is the first coefficient.
+    """
+    padded = np.pad(audio, (FRAME_LENGTH // 2, FRAME_LENGTH // 2))
+    frame_count = audio.size // FRAME_HOP + 1
+    starts = np.arange(frame_count) * FRAME_HOP
+    frames = np.stack([padded[start : start + FRAME_LENGTH] for start in starts])
+    window = get_window("hann", FRAME_LENGTH)  # periodic Hann, as in the web version
+    power_spectrum = np.abs(np.fft.rfft(frames * window, n=FFT_SIZE, axis=1)) ** 2
     frequencies = np.fft.rfftfreq(FFT_SIZE, d=1 / TARGET_SAMPLE_RATE)
-    points = np.linspace(0.0, TARGET_SAMPLE_RATE / 2, 42)
-    filters = np.zeros((40, frequencies.size))
-    for index in range(40):
-        left, center, right = points[index:index + 3]
+    points = np.linspace(0.0, TARGET_SAMPLE_RATE / 2, FILTER_COUNT + 2)
+    filters = np.zeros((FILTER_COUNT, frequencies.size))
+    for index in range(FILTER_COUNT):
+        left, center, right = points[index : index + 3]
         rising = (frequencies - left) / max(center - left, EPSILON)
         falling = (right - frequencies) / max(right - center, EPSILON)
         filters[index] = np.maximum(0.0, np.minimum(rising, falling))
-    log_energies = np.log(np.maximum(power_spectrum @ filters.T, EPSILON))
-    lfcc = dct(log_energies, type=2, axis=1, norm="ortho")[:, :20]
+    db = 10.0 * np.log10(np.maximum(power_spectrum @ filters.T, EPSILON))
+    db = np.maximum(db, db.max() - 80.0)
+    return dct(db, type=2, axis=1, norm="ortho")[:, :20]
+
+
+def extract_features(audio: np.ndarray) -> dict[str, float]:
+    """Extract the three features following the offline pipeline (Table 10)."""
+    lfcc = _lfcc(audio)
     mfcc = librosa.feature.mfcc(y=audio, sr=TARGET_SAMPLE_RATE, n_mfcc=20)
     return {
-        "lfcc1_std": float(np.std(lfcc[0])),
-        "lfcc2_mean": float(np.mean(lfcc[1])),
+        # statistics over all frames of one coefficient (a column of lfcc)
+        "lfcc1_std": float(np.std(lfcc[:, 0])),
+        "lfcc2_mean": float(np.mean(lfcc[:, 1])),
         "mfcc6_std": float(np.std(mfcc[5])),
     }
 
